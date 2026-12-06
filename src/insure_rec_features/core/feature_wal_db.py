@@ -38,13 +38,19 @@ CREATE TABLE IF NOT EXISTS feature_frame_cache_meta (
     edition_id TEXT NOT NULL,
     config_digest TEXT NOT NULL,
     binning_digest TEXT NOT NULL,
+    drift_digest TEXT NOT NULL DEFAULT '',
+    cohort_digest TEXT NOT NULL DEFAULT '',
     frame_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    expires_at TEXT,
     hit_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_cache_meta_edition
     ON feature_frame_cache_meta(edition_id, config_digest);
+
+CREATE INDEX IF NOT EXISTS idx_cache_meta_policy_edition
+    ON feature_frame_cache_meta(policy_id, edition_id);
 
 CREATE TABLE IF NOT EXISTS renewal_frame_lineage (
     lineage_id TEXT PRIMARY KEY,
@@ -145,8 +151,25 @@ class FeatureWalStore:
         conn = self.connect()
         try:
             conn.executescript(SCHEMA_DDL)
+            self._migrate_cache_meta_columns(conn)
         finally:
             conn.close()
+
+    @staticmethod
+    def _migrate_cache_meta_columns(conn: sqlite3.Connection) -> None:
+        """为旧版本缓存表幂等补充漂移/基线摘要与 TTL 过期列。"""
+        existing = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(feature_frame_cache_meta)").fetchall()
+        }
+        additions = {
+            "drift_digest": "ALTER TABLE feature_frame_cache_meta ADD COLUMN drift_digest TEXT NOT NULL DEFAULT ''",
+            "cohort_digest": "ALTER TABLE feature_frame_cache_meta ADD COLUMN cohort_digest TEXT NOT NULL DEFAULT ''",
+            "expires_at": "ALTER TABLE feature_frame_cache_meta ADD COLUMN expires_at TEXT",
+        }
+        for column, ddl in additions.items():
+            if column not in existing:
+                conn.execute(ddl)
 
     @contextlib.contextmanager
     def read_connection(self) -> Iterator[sqlite3.Connection]:

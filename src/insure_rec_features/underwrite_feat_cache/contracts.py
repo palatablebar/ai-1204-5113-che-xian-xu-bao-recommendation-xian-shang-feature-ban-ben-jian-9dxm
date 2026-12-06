@@ -35,6 +35,9 @@ class CacheLookupResult:
     disposition: CacheDisposition
     invalidated_previous_keys: tuple[str, ...]
     frame_payload: dict[str, Any]
+    drift_digest: str = ""
+    cohort_digest: str = ""
+    expires_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +49,9 @@ class CacheLookupResult:
             "disposition": self.disposition.value,
             "invalidated_previous_keys": list(self.invalidated_previous_keys),
             "frame_payload": dict(self.frame_payload),
+            "drift_digest": self.drift_digest,
+            "cohort_digest": self.cohort_digest,
+            "expires_at": self.expires_at,
         }
 
 
@@ -59,6 +65,7 @@ class CacheStatsSnapshot:
     misses: int
     stale_invalidations: int
     max_entries: int
+    expired_evictions: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         total = self.hits + self.misses + self.stale_invalidations
@@ -69,6 +76,7 @@ class CacheStatsSnapshot:
             "hits": self.hits,
             "misses": self.misses,
             "stale_invalidations": self.stale_invalidations,
+            "expired_evictions": self.expired_evictions,
             "max_entries": self.max_entries,
             "hit_rate": hit_rate,
         }

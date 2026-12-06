@@ -67,6 +67,7 @@ class HierarchicalCohortResolver:
         verdict: FrameCircuitVerdict,
         edition: SchemaEditionSnapshot,
         artifact: BinningArtifact,
+        cohort_digest: str = "",
     ) -> MaterializedFeatureFrame:
         """结合当前生效契约与熔断判决，补全缺失/超时/OOD/漂移特征并重新投影特征空间。"""
         if frame.edition_id != edition.edition_id or frame.config_digest != edition.config_digest:
@@ -180,6 +181,7 @@ class HierarchicalCohortResolver:
             effective_renewal_confidence=effective_conf,
             history_summary=dict(frame.history_summary),
             provenance_notes=tuple(notes),
+            cohort_digest=str(cohort_digest or ""),
         )
 
     def list_profiles(self) -> list[CohortBaselineProfile]:

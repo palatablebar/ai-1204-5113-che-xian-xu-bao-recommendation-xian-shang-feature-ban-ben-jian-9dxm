@@ -63,8 +63,17 @@ class RenewalFeatureOrchestrator:
         self.binning_bridge = BinningCompatBridgeService()
         self.drift_watch = DriftCircuitWatchService.from_policy(self.policy_config)
         self.fallback_bank = CohortFallbackBankService.from_policy(self.policy_config)
-        cache_cap = int((self.policy_config.get("cache_policy") or {}).get("max_entries", 512))
-        self.feat_cache = UnderwriteFeatCacheService(self.store, max_entries=cache_cap)
+        # 群体基线版本/内容摘要：基线换版后必须使既有特征帧缓存换键失效
+        self.cohort_digest = self.fallback_bank.baseline_digest
+        cache_policy = self.policy_config.get("cache_policy") or {}
+        cache_cap = int(cache_policy.get("max_entries", 512))
+        cache_ttl_raw = cache_policy.get("ttl_seconds")
+        cache_ttl_seconds = float(cache_ttl_raw) if cache_ttl_raw is not None else None
+        self.feat_cache = UnderwriteFeatCacheService(
+            self.store,
+            max_entries=cache_cap,
+            ttl_seconds=cache_ttl_seconds,
+        )
         self.lineage_db = RenewalLineageDbService(self.store)
 
         self.schema_map.bootstrap_from_policy(self.policy_config)
@@ -136,24 +145,27 @@ class RenewalFeatureOrchestrator:
         lineage_ids: list[str] = []
         for aligned in aligned_frames:
             verdict = drift_report.frame_verdicts[aligned.policy_id]
-            input_digest = canonical_sha256(
-                {
-                    "aligned": aligned.to_dict(),
-                    "verdict": verdict.to_dict(),
-                }
-            )
+            # 保单本地输入摘要只绑定该保单自身对齐帧：同批追加无关保单不会
+            # 改变本通道，单保单命中不受无关同批保单影响。
+            input_digest = canonical_sha256(aligned.to_dict())
+            # 漂移/熔断依赖摘要绑定该帧构建实际消费的逐单判决（含批次熔断
+            # 特征集合与校准置信度）：批次特征漂移一旦改变本帧有效判决，
+            # 键随之变化并重建，绝不复用旧熔断置信下的帧。
+            drift_digest = canonical_sha256(verdict.to_dict())
 
             def _build_frame(
                 _aligned=aligned,
                 _verdict=verdict,
                 _edition=edition,
                 _artifact=artifact,
+                _cohort_digest=self.cohort_digest,
             ):
                 return self.fallback_bank.apply_fallback(
                     frame=_aligned,
                     verdict=_verdict,
                     edition=_edition,
                     artifact=_artifact,
+                    cohort_digest=_cohort_digest,
                 )
 
             cache_res = self.feat_cache.fetch_or_materialize(
@@ -161,6 +173,8 @@ class RenewalFeatureOrchestrator:
                 edition=edition,
                 artifact=artifact,
                 input_digest=input_digest,
+                drift_digest=drift_digest,
+                cohort_digest=self.cohort_digest,
                 builder=_build_frame,
             )
             lineage_rec = self.lineage_db.record_materialization(cache_res)
@@ -169,6 +183,10 @@ class RenewalFeatureOrchestrator:
                 {
                     "policy_id": aligned.policy_id,
                     "cache_disposition": cache_res.disposition.value,
+                    "cache_key": cache_res.cache_key,
+                    "drift_digest": cache_res.drift_digest,
+                    "cohort_digest": cache_res.cohort_digest,
+                    "expires_at": cache_res.expires_at,
                     "lineage_id": lineage_rec.lineage_id,
                     "frame": cache_res.frame_payload,
                 }

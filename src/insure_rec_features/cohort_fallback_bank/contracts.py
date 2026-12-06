@@ -73,6 +73,7 @@ class MaterializedFeatureFrame:
     effective_renewal_confidence: float
     history_summary: dict[str, float]
     provenance_notes: tuple[str, ...] = field(default_factory=tuple)
+    cohort_digest: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -93,4 +94,5 @@ class MaterializedFeatureFrame:
             "effective_renewal_confidence": self.effective_renewal_confidence,
             "history_summary": dict(self.history_summary),
             "provenance_notes": list(self.provenance_notes),
+            "cohort_digest": self.cohort_digest,
         }

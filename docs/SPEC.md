@@ -11,7 +11,7 @@
 3. **M3 跨版本分箱桥接（`binning_compat_bridge`）**：消费契约快照，按字段别名与量纲缩放规则对齐 `v1`/`v2` 原始值；仅使用早于 `train_cutoff_utc` 的历史训练折拟合 Out-of-Fold 群体续保先验与 Welford 单趟均值/方差，签发 `binning_digest`。
 4. **M4 漂移监测与熔断（`drift_circuit_watch`）**：计算线上批次相对参考分箱分布的 PSI 与 JS 散度，使用温度缩放校准预测置信度，对物理越界或高标准化距离样本触发 `ood_rejected` 与 `OPEN_FALLBACK` 熔断开关。
 5. **M5 分层群体基线兜底（`cohort_fallback_bank`）**：按 `(region_tier, vehicle_class, coverage_plan)` 四级静态基线补全缺失/超时/OOD 特征，并在当前生效契约下重投影分箱与标准化向量。
-6. **M6 配置摘要缓存控制（`underwrite_feat_cache`）**：执行特征派生图环检测，以 `(policy_id, edition_id, config_digest, binning_digest, dag_digest, input_digest)` 作为唯一缓存键，契约升版后自动清退并重建旧帧。
+6. **M6 配置摘要缓存控制（`underwrite_feat_cache`）**：执行特征派生图环检测，缓存键按依赖通道绑定 `(policy_id, edition_id, config_digest, binning_digest, dag_digest, input_digest, drift_digest, cohort_digest)`：`input_digest` 仅为保单自身对齐帧摘要（同批无关保单不影响该单命中）；`drift_digest` 为该帧实际消费的 M4 逐单熔断判决摘要（含批次熔断特征集合与校准置信，批次漂移改变有效判决时换键重建，不放行旧熔断置信）；`cohort_digest` 为 M5 群体基线版本标识与全部层级条目的内容摘要（基线换版即换键）。条目按 `cache_policy.ttl_seconds` 记录 `expires_at`，超期后内存与 WAL 均不得命中；陈旧键清理与升版清退严格限定 `(policy_id, edition_id)` 作用域，单个契约版本更新不会误删同一保单在其他版本的复盘帧。
 7. **M7 血缘审计台账（`renewal_lineage_db`）**：持久化每一次物化的版本血缘、缓存处置、熔断态与兜底字段清单，支持原子 JSON 报告落盘。
 
 ## 2. 标准特征契约
